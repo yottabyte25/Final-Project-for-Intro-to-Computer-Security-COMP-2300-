@@ -5,6 +5,7 @@ Run:  python3 secure_drop.py      (or chmod +x and rename/symlink to `secure_dro
 """
 import users
 import contacts
+from cryptography.exceptions import InvalidTag  # ADDED/UPDATED (M1–3)
 
 HELP_TEXT = """  "add"  -> Add a new contact
   "list" -> List all online contacts
@@ -69,6 +70,8 @@ def shell():
             handler(args)
         except (EOFError, KeyboardInterrupt):
             print()  # user aborted a prompt mid-command; back to the shell
+        except (ValueError, OSError) as exc:  # ADDED/UPDATED (M1–3)
+            print(f"  Error: {exc}")  # ADDED/UPDATED (M1–3)
 
 
 def main():
@@ -84,6 +87,8 @@ def main():
         shell()
     except (EOFError, KeyboardInterrupt):
         print()
+    except (ValueError, OSError, InvalidTag) as exc:  # ADDED/UPDATED (M1–3)
+        print(f"SecureDrop error: {exc or type(exc).__name__}")  # ADDED/UPDATED (M1–3)
     finally:
         users.logout()  # clear anything held in memory
 

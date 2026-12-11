@@ -6,9 +6,12 @@ in the same session dict. logout() clears it when the program exits.
 """
 import getpass
 import re
+import os  # ADDED/UPDATED (M1–3)
+from cryptography import x509  # ADDED/UPDATED (M1–3)
+from cryptography.hazmat.primitives import serialization  # ADDED/UPDATED (M1–3)
 
 import storage
-from crypto_utils import hash_password, verify_password
+from crypto_utils import hash_password, verify_password, derive_key, encode, decode, create_identity, load_identity  # ADDED/UPDATED (M1–3)
 
 EMAIL_RE = re.compile(r"^[^@\s]+@[^@\s]+\.[^@\s]+$")
 
@@ -71,12 +74,20 @@ def register_user():
             break
 
     print("\nPasswords Match.")
+    # Use a separate salt for the encryption key, not the stored password verifier.
+    salt = os.urandom(16)  # ADDED/UPDATED (M1–3)
+    key = derive_key(password, salt)  # ADDED/UPDATED (M1–3)
+    encrypted_private, csr = create_identity(email, key)  # ADDED/UPDATED (M1–3)
     storage.save_json(storage.USERS_FILE, {
         "name": name,
         "email": email,
         "password": hash_password(password),
+        "key_salt": encode(salt),  # ADDED/UPDATED (M1–3)
+        "private_key": encrypted_private,  # ADDED/UPDATED (M1–3)
+        "csr": csr,  # ADDED/UPDATED (M1–3)
     })
-    print("User Registered.")
+    storage.save_text(storage.CSR_FILE, csr)  # ADDED/UPDATED (M1–3)
+    print("User Registered. Submit identity.csr.pem to the trusted CA.")  # ADDED/UPDATED (M1–3)
     return True
 
 
@@ -89,7 +100,10 @@ def login():
     gives up (the caller handles that).
     """
     global _session
+    logout()  # ADDED/UPDATED (M1–3)
     record = storage.load_json(storage.USERS_FILE)
+    if not isinstance(record.get("password"), dict):  # ADDED/UPDATED (M1–3)
+        raise ValueError("Legacy plaintext account: back up and re-register in a fresh data directory.")  # ADDED/UPDATED (M1–3)
 
     while True:
         email = normalize_email(input("Enter Email Address: "))
@@ -97,7 +111,18 @@ def login():
 
         if email == record["email"] and verify_password(password, record["password"]):
             # Keep only what later milestones need; NOT the password hash.
-            _session = {"name": record["name"], "email": record["email"]}
+            key = derive_key(password, decode(record["key_salt"]))  # ADDED/UPDATED (M1–3)
+            private = load_identity(record["private_key"], email, key)  # ADDED/UPDATED (M1–3)
+            certificate = None  # ADDED/UPDATED (M1–3)
+            # The CA-issued certificate is optional until networking is implemented.
+            if os.path.exists(storage.CERT_FILE):  # ADDED/UPDATED (M1–3)
+                certificate = x509.load_pem_x509_certificate(storage.load_text(storage.CERT_FILE).encode())  # ADDED/UPDATED (M1–3)
+                if certificate.public_key().public_bytes(serialization.Encoding.DER, serialization.PublicFormat.SubjectPublicKeyInfo) != private.public_key().public_bytes(serialization.Encoding.DER, serialization.PublicFormat.SubjectPublicKeyInfo):  # ADDED/UPDATED (M1–3)
+                    raise ValueError("Certificate does not match the registered private key")  # ADDED/UPDATED (M1–3)
+                if email not in certificate.extensions.get_extension_for_class(x509.SubjectAlternativeName).value.get_values_for_type(x509.RFC822Name):  # ADDED/UPDATED (M1–3)
+                    raise ValueError("Certificate email does not match registered account")  # ADDED/UPDATED (M1–3)
+            _session = {"name": record["name"], "email": email, "storage_key": key, "private_key": private, "certificate": certificate}  # ADDED/UPDATED (M1–3)
+            del password  # ADDED/UPDATED (M1–3)
             return True
 
         print("Email and Password Combination Invalid.\n")
@@ -106,6 +131,8 @@ def login():
 def logout():
     """Clear everything held in memory for the session."""
     global _session
+    if _session is not None:  # ADDED/UPDATED (M1–3)
+        _session.clear()  # Drop references; Python cannot guarantee physical memory erasure.  # ADDED/UPDATED (M1–3)
     _session = None
 
 

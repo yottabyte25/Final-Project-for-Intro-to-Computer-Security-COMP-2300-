@@ -5,6 +5,7 @@ contact list, etc.) can be added later by editing just these two functions.
 """
 import json
 import os
+import tempfile  # ADDED/UPDATED (M1–3)
 
 # Override with SECURE_DROP_DATA_DIR for testing.
 DATA_DIR = os.environ.get(
@@ -13,6 +14,8 @@ DATA_DIR = os.environ.get(
 )
 USERS_FILE = os.path.join(DATA_DIR, "users.json")
 CONTACTS_FILE = os.path.join(DATA_DIR, "contacts.json")
+CSR_FILE = os.path.join(DATA_DIR, "identity.csr.pem")  # ADDED/UPDATED (M1–3)
+CERT_FILE = os.path.join(DATA_DIR, "identity.cert.pem")  # ADDED/UPDATED (M1–3)
 
 
 def load_json(path, default=None):
@@ -25,8 +28,24 @@ def load_json(path, default=None):
 
 def save_json(path, data):
     """Write `data` as JSON to `path` (via a temp file so a crash can't corrupt it)."""
-    os.makedirs(os.path.dirname(path), exist_ok=True)
-    tmp_path = path + ".tmp"
-    with open(tmp_path, "w") as f:
-        json.dump(data, f, indent=2)
-    os.replace(tmp_path, path)
+    save_text(path, json.dumps(data, indent=2))  # ADDED/UPDATED (M1–3)
+
+
+def load_text(path):  # ADDED/UPDATED (M1–3)
+    with open(path, "r", encoding="utf-8") as f:  # ADDED/UPDATED (M1–3)
+        return f.read()  # ADDED/UPDATED (M1–3)
+
+
+def save_text(path, data):  # ADDED/UPDATED (M1–3)
+    # Unique, owner-only temporary file and atomic replacement.
+    os.makedirs(os.path.dirname(path), mode=0o700, exist_ok=True)  # ADDED/UPDATED (M1–3)
+    fd, tmp_path = tempfile.mkstemp(dir=os.path.dirname(path))  # ADDED/UPDATED (M1–3)
+    try:  # ADDED/UPDATED (M1–3)
+        with os.fdopen(fd, "w", encoding="utf-8") as f:  # ADDED/UPDATED (M1–3)
+            f.write(data)  # ADDED/UPDATED (M1–3)
+            f.flush()  # ADDED/UPDATED (M1–3)
+            os.fsync(f.fileno())  # ADDED/UPDATED (M1–3)
+        os.replace(tmp_path, path)  # ADDED/UPDATED (M1–3)
+    finally:  # ADDED/UPDATED (M1–3)
+        if os.path.exists(tmp_path):  # ADDED/UPDATED (M1–3)
+            os.unlink(tmp_path)  # ADDED/UPDATED (M1–3)
