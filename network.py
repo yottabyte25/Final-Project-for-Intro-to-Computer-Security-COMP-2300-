@@ -3,6 +3,9 @@
 Discovery (UDP broadcast) carries only random nonces and port numbers, never identities.
 Everything identifying happens inside mutually authenticated TLS 1.3.
 Milestone 5 can add a handler to HANDLERS and reuse _discover/_connect/_send_msg/_recv_msg.
+
+ADDED (M5): the "send_request" handler and connect_to(email), used by `send`.
+ADDED (Docker): discovery also uses each network adapter's own broadcast address.
 """
 import json
 import os
@@ -14,6 +17,8 @@ from concurrent.futures import ThreadPoolExecutor
 
 import contacts
 import pki
+import prompts   # ADDED (M5)
+import transfer  # ADDED (M5)
 
 DISCOVERY_PORT = int(os.environ.get("SECURE_DROP_DISCOVERY_PORT", "5051"))
 BROADCAST_ADDR = os.environ.get("SECURE_DROP_BROADCAST", "255.255.255.255")
@@ -79,7 +84,21 @@ def _handle_list_query(tls, peer_email, msg):
     _send_msg(tls, {"type": "list_reply", "in_contacts": contacts.is_contact(peer_email)})
 
 
-HANDLERS = {"list_query": _handle_list_query}   # Milestone 5: add "send_request" here
+def _handle_send_request(tls, peer_email, msg):  # ADDED (M5)
+    """Someone wants to send us a file. Only accept offers from our own contacts."""
+    entry = contacts.get_contacts().get(peer_email)
+    if entry is None:
+        _send_msg(tls, {"type": "send_reply", "accept": False, "reason": "not_a_contact"})
+        return
+    tls.settimeout(transfer.ACCEPT_TIMEOUT + 15)   # the user needs time to answer y/n
+    label = f"{entry['name']} <{peer_email}>"       # name from OUR contacts, email from THEIR cert
+    saved = transfer.receive_file(tls, msg, label, prompts.broker.ask)
+    if saved:
+        prompts.notify(f"File from {label} saved to {saved}")
+
+
+HANDLERS = {"list_query": _handle_list_query,
+            "send_request": _handle_send_request}   # ADDED (M5)
 
 
 def _handle_conn(conn):
@@ -161,15 +180,52 @@ def stop():
     _state.__init__()
 
 
+SIOCGIFBRDADDR = 0x8919  # ADDED (Docker): Linux "get interface broadcast address"
+
+
+def _interface_broadcast_addresses():  # ADDED (Docker)
+    """Broadcast address of every network adapter, e.g. 172.18.255.255.
+
+    255.255.255.255 only leaves through the adapter that has the default route
+    (the way to the internet). On a network with no internet, like our Docker
+    network, there is no such route and Linux refuses to send it
+    ("Network is unreachable"). Each adapter's own broadcast address still works.
+    """
+    try:
+        import fcntl  # Linux/macOS only
+    except ImportError:
+        return []
+    found = []
+    with socket.socket(socket.AF_INET, socket.SOCK_DGRAM) as s:
+        for _, name in socket.if_nameindex():
+            try:
+                reply = fcntl.ioctl(s.fileno(), SIOCGIFBRDADDR,
+                                    struct.pack("256s", name[:15].encode()))
+            except OSError:
+                continue  # adapter without an IPv4 broadcast address (e.g. loopback)
+            address = socket.inet_ntoa(reply[20:24])
+            if address != "0.0.0.0":
+                found.append(address)
+    return found
+
+
 def _discover():
     """Broadcast a probe and collect (ip, port) of every SecureDrop client that answers."""
     nonce = os.urandom(NONCE_LEN)
     peers = set()
+    # ADDED (Docker): also each adapter's broadcast address, and loopback for
+    # several clients on one computer; duplicates removed, order kept.
+    targets = list(dict.fromkeys([BROADCAST_ADDR, *_interface_broadcast_addresses(),
+                                  "127.255.255.255"]))
     with socket.socket(socket.AF_INET, socket.SOCK_DGRAM) as s:
         s.setsockopt(socket.SOL_SOCKET, socket.SO_BROADCAST, 1)
         s.bind(("", 0))
         for _ in range(2):                       # UDP can drop; send twice
-            s.sendto(PROBE + nonce, (BROADCAST_ADDR, DISCOVERY_PORT))
+            for addr in targets:                 # ADDED (Docker)
+                try:                             # ADDED (Docker): one bad address must not stop the rest
+                    s.sendto(PROBE + nonce, (addr, DISCOVERY_PORT))
+                except OSError:
+                    pass
         deadline = time.monotonic() + DISCOVERY_WAIT
         while (remaining := deadline - time.monotonic()) > 0:
             s.settimeout(remaining)
@@ -218,3 +274,19 @@ def list_online_contacts():
     with ThreadPoolExecutor(max_workers=min(16, len(peers))) as pool:
         confirmed = {e for e in pool.map(lambda p: _query_peer(*p), peers) if e}
     return sorted((book[e]["name"], e) for e in confirmed if e in book)
+
+def connect_to(email):  # ADDED (M5)
+    """Open a mutual-TLS connection to the online client whose CA certificate says `email`.
+
+    Returns the TLS socket, or None if that contact is not online.
+    """
+    email = email.strip().lower()
+    for ip, port in _discover():
+        try:
+            tls, peer = _connect(ip, port)
+        except (OSError, ValueError):
+            continue
+        if peer == email:
+            return tls
+        tls.close()
+    return None
