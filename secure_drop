@@ -1,0 +1,11 @@
+#!/usr/bin/env python3
+"""ADDED: the executable named `secure_drop` that the assignment asks for.
+Running ./secure_drop is the same as running python3 secure_drop.py."""
+import os
+import sys
+
+sys.path.insert(0, os.path.dirname(os.path.realpath(__file__)))
+
+from secure_drop import main  # noqa: E402  (loads secure_drop.py)
+
+main()

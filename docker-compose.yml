@@ -1,0 +1,19 @@
+# ADDED: three SecureDrop clients (A, B, C as in the grading rubric) on one private network.
+services:
+  client_a: &client
+    build: .
+    image: securedrop
+    hostname: client_a
+    networks: [lan]
+    stdin_open: true   # keep a terminal open for the interactive shell
+    tty: true
+  client_b:
+    <<: *client
+    hostname: client_b
+  client_c:
+    <<: *client
+    hostname: client_c
+
+networks:
+  lan:
+    internal: true     # no internet access: SecureDrop only needs the local network
