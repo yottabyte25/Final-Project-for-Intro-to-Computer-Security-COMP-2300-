@@ -9,6 +9,12 @@ The CA signs that request, and every client trusts the CA certificate.
 
 ca/ca.key is the CA's secret: never copy it to clients or commit it.
 A real CA would also confirm the requester owns the email; this test CA does not.
+
+ADDED: the assignment lets us assume a trusted CA is already present, so the
+project now ships with a ready-made test CA in ca/, and registration signs the
+new user's CSR automatically (issue_local_certificate). No manual `sign` step.
+The trade-off: anyone with the project folder holds ca.key and could issue
+certificates; a real deployment keeps that key on a separate CA machine.
 """
 import datetime
 import os
@@ -103,6 +109,18 @@ def sign_csr(data_dir=storage.DATA_DIR):
     csr = x509.load_pem_x509_csr(storage.load_text(csr_path).encode())
     storage.save_text(cert_path, _ca_sign(csr).public_bytes(PEM).decode())
     storage.save_text(os.path.join(data_dir, "ca.cert.pem"), storage.load_text(CA_ROOT_FILE))
+
+
+def issue_local_certificate():  # ADDED
+    """Sign this client's identity.csr.pem right after registration.
+
+    Returns True if a certificate was issued, False if no CA key is available
+    (then `python3 pki.py sign` must be run on the CA machine, as before).
+    """
+    if not os.path.exists(CA_KEY_FILE) or not os.path.exists(CA_ROOT_FILE):
+        return False
+    sign_csr(storage.DATA_DIR)
+    return True
 
 
 def build_contexts(private_key, certificate):
