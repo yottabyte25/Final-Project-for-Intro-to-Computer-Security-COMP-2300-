@@ -10,6 +10,7 @@ import os  # ADDED/UPDATED (M1–3)
 from cryptography import x509  # ADDED/UPDATED (M1–3)
 from cryptography.hazmat.primitives import serialization  # ADDED/UPDATED (M1–3)
 
+import pki  # ADDED: automatic certificate at registration
 import storage
 from crypto_utils import hash_password, verify_password, derive_key, encode, decode, create_identity, load_identity  # ADDED/UPDATED (M1–3)
 
@@ -87,7 +88,10 @@ def register_user():
         "csr": csr,  # ADDED/UPDATED (M1–3)
     })
     storage.save_text(storage.CSR_FILE, csr)  # ADDED/UPDATED (M1–3)
-    print("User Registered. Submit identity.csr.pem to the trusted CA.")  # ADDED/UPDATED (M1–3)
+    print("User Registered.")
+    # ADDED: the trusted CA is assumed present (shipped in ca/), so sign the CSR now.
+    if not pki.issue_local_certificate():
+        print("No CA key found: submit identity.csr.pem to the trusted CA.")
     return True
 
 
@@ -142,3 +146,4 @@ def get_current_user():
     B and C: call this to get "who am I".
     """
     return _session
+
