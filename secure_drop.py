@@ -5,6 +5,7 @@ Run:  python3 secure_drop.py      (or chmod +x and rename/symlink to `secure_dro
 """
 import users
 import contacts
+import network
 from cryptography.exceptions import InvalidTag  # ADDED/UPDATED (M1–3)
 
 HELP_TEXT = """  "add"  -> Add a new contact
@@ -22,10 +23,16 @@ def cmd_add(args):
 
 
 def cmd_list(args):
-    # TODO (Person B): call network.list_online_contacts() and print:
-    #   The following contacts are online:
-    #   * Bob <bob@gmail.com>
-    print("  'list' is not implemented yet.")
+    if not network.is_running():
+        print("  Networking is off: this client has no CA-issued certificate yet.")
+        return
+    online = network.list_online_contacts()
+    if online:
+        print("  The following contacts are online:")
+        for name, email in online:
+            print(f"  * {name} <{email}>")
+    else:
+        print("  No contacts are online.")
 
 
 def cmd_send(args):
@@ -82,6 +89,10 @@ def main():
             return
 
         users.login()
+        try:
+            network.start(users.get_current_user())
+        except (ValueError, OSError) as exc:
+            print(f"Warning: networking disabled ({exc})")
         print('Welcome to SecureDrop.')
         print('Type "help" For Commands.\n')
         shell()
@@ -90,6 +101,7 @@ def main():
     except (ValueError, OSError, InvalidTag) as exc:  # ADDED/UPDATED (M1–3)
         print(f"SecureDrop error: {exc or type(exc).__name__}")  # ADDED/UPDATED (M1–3)
     finally:
+        network.stop()
         users.logout()  # clear anything held in memory
 
 
