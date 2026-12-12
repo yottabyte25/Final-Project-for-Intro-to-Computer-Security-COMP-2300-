@@ -3,9 +3,13 @@
 
 Run:  python3 secure_drop.py      (or chmod +x and rename/symlink to `secure_drop`)
 """
+import os      # ADDED (M5)
+import shlex   # ADDED (M5): lets file paths with spaces be quoted
 import users
 import contacts
 import network
+import prompts   # ADDED (M5)
+import transfer  # ADDED (M5)
 from cryptography.exceptions import InvalidTag  # ADDED/UPDATED (M1–3)
 
 HELP_TEXT = """  "add"  -> Add a new contact
@@ -36,12 +40,26 @@ def cmd_list(args):
 
 
 def cmd_send(args):
-    # TODO (Person C): usage is `send <email> <path>`
-    #   e.g. transfer.send_file(email, path)
+    # ADDED (M5): usage is `send <email> <path>`
     if len(args) != 2:
         print("  Usage: send <email> <file path>")
         return
-    print("  'send' is not implemented yet.")
+    if not network.is_running():
+        print("  Networking is off: this client has no CA-issued certificate yet.")
+        return
+    email, path = users.normalize_email(args[0]), os.path.expanduser(args[1])
+    if not contacts.is_contact(email):
+        print("  That email is not in your contacts.")
+        return
+    if not os.path.isfile(path):
+        print("  File not found.")
+        return
+    tls = network.connect_to(email)
+    if tls is None:
+        print("  Contact is not online.")
+        return
+    with tls:
+        transfer.send_file(tls, path, out=lambda msg: print(f"  {msg}"))
 
 
 COMMANDS = {
@@ -61,10 +79,18 @@ def shell():
             print()
             return
 
+        if prompts.broker.pending():   # ADDED (M5): this line answers a file offer
+            prompts.broker.answer(line)
+            continue
+
         if not line:
             continue
 
-        command, *args = line.split()
+        try:
+            command, *args = shlex.split(line)   # ADDED (M5): was line.split()
+        except ValueError:
+            print("  Could not read that command (unbalanced quotes?).")
+            continue
         if command == "exit":
             return
 
